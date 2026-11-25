@@ -1,0 +1,6 @@
+{
+  "name": "Frequency",
+  "description": "A minimalist personal productivity and gamification app for tracking consistency with GitHub-style progress visualization and streak mechanics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
