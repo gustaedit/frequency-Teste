@@ -247,6 +247,7 @@ export function createInitialAppState(): AppState {
         hiddenSections: [...DEFAULT_DASHBOARD_LAYOUT.hiddenSections],
       },
     },
+    weightLogs: [],
   };
 }
 
@@ -283,6 +284,7 @@ export function loadAppState(): AppState {
           ...parsed,
           settings: hydratedSettings,
           recordsByDate: hydratedRecords,
+          weightLogs: Array.isArray(parsed.weightLogs) ? parsed.weightLogs : [],
         };
       }
     }

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { format, subDays } from 'date-fns';
 import {
   Plus,
@@ -14,6 +14,11 @@ import {
   Dumbbell,
   Wand2,
   Download,
+  Play,
+  Pause,
+  Check,
+  Undo2,
+  X,
 } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 import { usePWAInstall } from './hooks/usePWAInstall';
@@ -28,8 +33,10 @@ import {
   OneTimeTask,
   RoutineSettings,
   ScheduleBlock,
+  WeightLogEntry,
   WorkoutPlan,
 } from './types';
+import { formatWeightKg, normalizeExerciseKey } from './lib/workoutProgress';
 import {
   DEFAULT_SETTINGS,
   MODE_INFO,
@@ -51,6 +58,73 @@ import AiRoutineAssistantModal from './components/AiRoutineAssistantModal';
 import { ActiveTimerSession } from './components/FocusTimerPanel';
 
 type NavTab = 'hoje' | 'semana' | 'historico' | 'rotina';
+
+const TIMER_STORAGE_KEY = 'frequency_timer_v1';
+const SOUND_STORAGE_KEY = 'frequency_sound_enabled';
+const DEFAULT_DOC_TITLE = 'Frequency — Hábitos, Rotina & Foco';
+
+interface PersistedTimerState {
+  session: ActiveTimerSession;
+  endTimeMs: number | null;
+}
+
+interface ToastState {
+  id: number;
+  message: string;
+  undoLabel?: string;
+  onUndo?: () => void;
+}
+
+function formatTabCountdown(totalSecs: number): string {
+  const hrs = Math.floor(totalSecs / 3600);
+  const mins = Math.floor((totalSecs % 3600) / 60);
+  const secs = totalSecs % 60;
+  if (hrs > 0) {
+    return `${hrs}:${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+  }
+  return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+}
+
+function loadInitialTimer(): PersistedTimerState {
+  const fallback: PersistedTimerState = {
+    session: {
+      sourceId: 'preset-25',
+      sourceType: 'preset',
+      title: 'Sessão de Foco',
+      areaId: 'rotina',
+      totalSeconds: 25 * 60,
+      remainingSeconds: 25 * 60,
+      isRunning: false,
+    },
+    endTimeMs: null,
+  };
+  try {
+    const raw = localStorage.getItem(TIMER_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as PersistedTimerState;
+    if (!parsed?.session || typeof parsed.session.totalSeconds !== 'number') return fallback;
+    if (parsed.session.isRunning && typeof parsed.endTimeMs === 'number') {
+      const remaining = Math.max(0, Math.ceil((parsed.endTimeMs - Date.now()) / 1000));
+      return {
+        session: {
+          ...parsed.session,
+          remainingSeconds: remaining,
+          isRunning: remaining > 0,
+        },
+        endTimeMs: remaining > 0 ? parsed.endTimeMs : null,
+      };
+    }
+    return {
+      session: {
+        ...parsed.session,
+        isRunning: false,
+      },
+      endTimeMs: null,
+    };
+  } catch {
+    return fallback;
+  }
+}
 
 function playGentleChime() {
   try {
@@ -93,19 +167,78 @@ export default function App() {
   const yesterdayFocusNote = state.recordsByDate[yesterdayStr]?.tomorrowFocusNote?.trim() || '';
   const activeMode: DayMode = todayRecord.modeOverride || getDefaultModeForDate(today);
 
-  const [timerSession, setTimerSession] = useState<ActiveTimerSession>(() => ({
-    sourceId: 'preset-25',
-    sourceType: 'preset',
-    title: 'Sessão de Foco',
-    areaId: 'rotina',
-    totalSeconds: 25 * 60,
-    remainingSeconds: 25 * 60,
-    isRunning: false,
-  }));
+  const [initialTimer] = useState<PersistedTimerState>(() => loadInitialTimer());
+  const [timerSession, setTimerSession] = useState<ActiveTimerSession>(initialTimer.session);
+  const endTimeMsRef = useRef<number | null>(initialTimer.endTimeMs);
+  const completingRef = useRef(false);
+
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
+    try {
+      const raw = localStorage.getItem(SOUND_STORAGE_KEY);
+      return raw === null ? true : raw === 'true';
+    } catch {
+      return true;
+    }
+  });
+
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const toastTimeoutRef = useRef<number | null>(null);
+
+  const showToast = useCallback(
+    (message: string, undoAction?: { label: string; onUndo: () => void }) => {
+      if (toastTimeoutRef.current) {
+        window.clearTimeout(toastTimeoutRef.current);
+      }
+      setToast({
+        id: Date.now(),
+        message,
+        undoLabel: undoAction?.label,
+        onUndo: undoAction?.onUndo,
+      });
+      toastTimeoutRef.current = window.setTimeout(() => {
+        setToast(null);
+      }, undoAction ? 5200 : 3000);
+    },
+    []
+  );
 
   useEffect(() => {
     saveAppState(state);
   }, [state]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SOUND_STORAGE_KEY, String(soundEnabled));
+    } catch {
+      // Ignore storage error
+    }
+  }, [soundEnabled]);
+
+  useEffect(() => {
+    try {
+      const payload: PersistedTimerState = {
+        session: timerSession,
+        endTimeMs: timerSession.isRunning ? endTimeMsRef.current : null,
+      };
+      localStorage.setItem(TIMER_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage error
+    }
+  }, [timerSession]);
+
+  // Live countdown in browser tab title
+  useEffect(() => {
+    if (timerSession.isRunning) {
+      document.title = `${formatTabCountdown(timerSession.remainingSeconds)} · ${timerSession.title} — Frequency`;
+    } else {
+      document.title = DEFAULT_DOC_TITLE;
+    }
+    return () => {
+      if (!timerSession.isRunning) {
+        document.title = DEFAULT_DOC_TITLE;
+      }
+    };
+  }, [timerSession.isRunning, timerSession.remainingSeconds, timerSession.title]);
 
   const updateTodayRecord = useCallback(
     (updater: (current: DailyRecord) => DailyRecord) => {
@@ -132,13 +265,19 @@ export default function App() {
   );
 
   const handleCompleteTimerSession = useCallback(() => {
+    if (completingRef.current) return;
+    completingRef.current = true;
+    endTimeMsRef.current = null;
+
     const elapsedSeconds = Math.max(0, timerSession.totalSeconds - timerSession.remainingSeconds);
     const loggedMins =
       elapsedSeconds >= 60
         ? Math.round(elapsedSeconds / 60)
         : Math.round(timerSession.totalSeconds / 60);
 
-    playGentleChime();
+    if (soundEnabled) {
+      playGentleChime();
+    }
 
     setState((prev) => {
       const current = prev.recordsByDate[todayStr] || createEmptyRecord(todayStr);
@@ -195,27 +334,117 @@ export default function App() {
       isRunning: false,
       remainingSeconds: prev.totalSeconds,
     }));
-  }, [timerSession, todayStr, getLinkedBlockIdsForHabit]);
+    showToast(`Sessão concluída · +${loggedMins} min focados`);
+    window.setTimeout(() => {
+      completingRef.current = false;
+    }, 150);
+  }, [timerSession, todayStr, getLinkedBlockIdsForHabit, soundEnabled, showToast]);
 
+  // Timestamp-accurate countdown resistant to background tab throttling
   useEffect(() => {
     if (!timerSession.isRunning) return;
-    const interval = window.setInterval(() => {
+    if (endTimeMsRef.current === null) {
+      endTimeMsRef.current = Date.now() + timerSession.remainingSeconds * 1000;
+    }
+
+    const syncTick = () => {
+      const target = endTimeMsRef.current;
+      if (target === null) return;
+      const nextRemaining = Math.max(0, Math.ceil((target - Date.now()) / 1000));
       setTimerSession((prev) => {
         if (!prev.isRunning) return prev;
-        if (prev.remainingSeconds <= 1) {
+        if (nextRemaining <= 0) {
           return { ...prev, remainingSeconds: 0, isRunning: false };
         }
-        return { ...prev, remainingSeconds: prev.remainingSeconds - 1 };
+        if (prev.remainingSeconds === nextRemaining) return prev;
+        return { ...prev, remainingSeconds: nextRemaining };
       });
-    }, 1000);
-    return () => window.clearInterval(interval);
-  }, [timerSession.isRunning]);
+    };
+
+    const interval = window.setInterval(syncTick, 500);
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') syncTick();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [timerSession.isRunning]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (timerSession.remainingSeconds === 0 && !timerSession.isRunning) {
       handleCompleteTimerSession();
     }
   }, [timerSession.remainingSeconds, timerSession.isRunning, handleCompleteTimerSession]);
+
+  const handleTogglePlayTimer = useCallback(() => {
+    setTimerSession((prev) => {
+      const nextRunning = !prev.isRunning;
+      endTimeMsRef.current = nextRunning ? Date.now() + prev.remainingSeconds * 1000 : null;
+      return { ...prev, isRunning: nextRunning };
+    });
+  }, []);
+
+  const handleResetTimer = useCallback(() => {
+    endTimeMsRef.current = null;
+    setTimerSession((prev) => ({
+      ...prev,
+      isRunning: false,
+      remainingSeconds: prev.totalSeconds,
+    }));
+  }, []);
+
+  const handleAdjustTimerMinutes = useCallback((deltaMinutes: number) => {
+    const deltaSeconds = deltaMinutes * 60;
+    setTimerSession((prev) => {
+      const nextRemaining = Math.max(60, prev.remainingSeconds + deltaSeconds);
+      const nextTotal = Math.max(nextRemaining, prev.totalSeconds + deltaSeconds);
+      if (prev.isRunning) {
+        endTimeMsRef.current = Date.now() + nextRemaining * 1000;
+      }
+      return {
+        ...prev,
+        totalSeconds: nextTotal,
+        remainingSeconds: nextRemaining,
+      };
+    });
+  }, []);
+
+  // Keyboard shortcuts: Esc closes modals, Space toggles timer
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (isWorkoutOpen) setIsWorkoutOpen(false);
+        else if (isAiAssistantOpen) setIsAiAssistantOpen(false);
+        else if (isNewTaskOpen) {
+          setIsNewTaskOpen(false);
+          setEditingTask(null);
+          setEditingHabit(null);
+        }
+        return;
+      }
+
+      if (e.code === 'Space' && !isWorkoutOpen && !isAiAssistantOpen && !isNewTaskOpen) {
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase();
+        if (
+          tag === 'input' ||
+          tag === 'textarea' ||
+          tag === 'select' ||
+          tag === 'button' ||
+          target?.isContentEditable
+        ) {
+          return;
+        }
+        e.preventDefault();
+        handleTogglePlayTimer();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isWorkoutOpen, isAiAssistantOpen, isNewTaskOpen, handleTogglePlayTimer]);
 
   const handleStartTimer = (
     sourceId: string,
@@ -225,6 +454,8 @@ export default function App() {
     minutes: number
   ) => {
     const secs = Math.max(60, minutes * 60);
+    const shouldRun = sourceType !== 'preset';
+    endTimeMsRef.current = shouldRun ? Date.now() + secs * 1000 : null;
     setTimerSession({
       sourceId,
       sourceType,
@@ -232,7 +463,7 @@ export default function App() {
       areaId,
       totalSeconds: secs,
       remainingSeconds: secs,
-      isRunning: sourceType !== 'preset',
+      isRunning: shouldRun,
     });
     if (activeTab !== 'hoje') {
       setActiveTab('hoje');
@@ -286,6 +517,77 @@ export default function App() {
         },
       };
     });
+  };
+
+  const handleToggleHabitForDate = (dateStr: string, habitId: string) => {
+    if (dateStr === todayStr) {
+      handleToggleHabit(habitId);
+      return;
+    }
+    setState((prev) => {
+      const current = prev.recordsByDate[dateStr] || createEmptyRecord(dateStr);
+      const wasDone = current.completedHabitIds.includes(habitId);
+      const nextHabitIds = wasDone
+        ? current.completedHabitIds.filter((id) => id !== habitId)
+        : [...current.completedHabitIds, habitId];
+      return {
+        ...prev,
+        recordsByDate: {
+          ...prev.recordsByDate,
+          [dateStr]: {
+            ...current,
+            completedHabitIds: nextHabitIds,
+          },
+        },
+      };
+    });
+  };
+
+  const handleDeleteOneTimeTaskWithUndo = (taskId: string) => {
+    const target = state.oneTimeTasks.find((t) => t.id === taskId);
+    if (!target) return;
+    setState((prev) => ({
+      ...prev,
+      oneTimeTasks: prev.oneTimeTasks.filter((t) => t.id !== taskId),
+    }));
+    showToast(`"${target.title}" removida`, {
+      label: 'Desfazer',
+      onUndo: () => {
+        setState((prev) => ({
+          ...prev,
+          oneTimeTasks: prev.oneTimeTasks.some((t) => t.id === target.id)
+            ? prev.oneTimeTasks
+            : [target, ...prev.oneTimeTasks],
+        }));
+        setToast(null);
+      },
+    });
+  };
+
+  const handleClearCompletedTasks = () => {
+    const removed = state.oneTimeTasks.filter((t) => t.completed);
+    if (removed.length === 0) return;
+    setState((prev) => ({
+      ...prev,
+      oneTimeTasks: prev.oneTimeTasks.filter((t) => !t.completed),
+    }));
+    showToast(
+      `${removed.length} ${removed.length === 1 ? 'tarefa concluída removida' : 'tarefas concluídas removidas'}`,
+      {
+        label: 'Desfazer',
+        onUndo: () => {
+          setState((prev) => {
+            const existingIds = new Set(prev.oneTimeTasks.map((t) => t.id));
+            const restored = removed.filter((t) => !existingIds.has(t.id));
+            return {
+              ...prev,
+              oneTimeTasks: [...prev.oneTimeTasks, ...restored],
+            };
+          });
+          setToast(null);
+        },
+      }
+    );
   };
 
   const handleToggleBlockComplete = (block: ScheduleBlock) => {
@@ -427,6 +729,79 @@ export default function App() {
           [planName]: updatedPlan,
         },
       },
+    }));
+  };
+
+  const handleAddWeightLog = (entry: {
+    exerciseName: string;
+    weightKg: number;
+    reps?: string;
+    date: string;
+    workoutName?: string;
+    note?: string;
+    syncPlanName?: string;
+    syncExerciseId?: string;
+  }) => {
+    const cleanName = entry.exerciseName.trim();
+    if (!cleanName || !Number.isFinite(entry.weightKg) || entry.weightKg <= 0) return;
+    const newEntry: WeightLogEntry = {
+      id: `wl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      exerciseName: cleanName,
+      exerciseKey: normalizeExerciseKey(cleanName),
+      weightKg: entry.weightKg,
+      reps: entry.reps,
+      date: entry.date,
+      timestamp: Date.now(),
+      workoutName: entry.workoutName,
+      note: entry.note,
+    };
+
+    setState((prev) => {
+      const nextWeightLogs = [...(prev.weightLogs || []), newEntry];
+      let nextWorkoutPlans = prev.settings.workoutPlans;
+
+      if (entry.syncPlanName && entry.syncExerciseId && prev.settings.workoutPlans?.[entry.syncPlanName]) {
+        const targetPlan = prev.settings.workoutPlans[entry.syncPlanName];
+        nextWorkoutPlans = {
+          ...prev.settings.workoutPlans,
+          [entry.syncPlanName]: {
+            ...targetPlan,
+            exercises: targetPlan.exercises.map((ex) =>
+              ex.id === entry.syncExerciseId
+                ? { ...ex, load: formatWeightKg(entry.weightKg) }
+                : ex
+            ),
+          },
+        };
+      }
+
+      return {
+        ...prev,
+        weightLogs: nextWeightLogs,
+        settings: {
+          ...prev.settings,
+          workoutPlans: nextWorkoutPlans,
+        },
+      };
+    });
+  };
+
+  const handleUpdateWeightLog = (
+    id: string,
+    patch: Partial<Pick<WeightLogEntry, 'weightKg' | 'reps' | 'date' | 'note'>>
+  ) => {
+    setState((prev) => ({
+      ...prev,
+      weightLogs: (prev.weightLogs || []).map((entry) =>
+        entry.id === id ? { ...entry, ...patch } : entry
+      ),
+    }));
+  };
+
+  const handleDeleteWeightLog = (id: string) => {
+    setState((prev) => ({
+      ...prev,
+      weightLogs: (prev.weightLogs || []).filter((entry) => entry.id !== id),
     }));
   };
 
@@ -932,28 +1307,15 @@ export default function App() {
               setEditingTask(task);
               setIsNewTaskOpen(true);
             }}
-            onDeleteOneTimeTask={(taskId) =>
-              setState((prev) => ({
-                ...prev,
-                oneTimeTasks: prev.oneTimeTasks.filter((t) => t.id !== taskId),
-              }))
-            }
+            onDeleteOneTimeTask={handleDeleteOneTimeTaskWithUndo}
             onAdvanceGymCycle={handleAdvanceGymCycle}
             onOpenWorkout={() => setIsWorkoutOpen(true)}
             onUpdateTomorrowNote={(note) =>
               updateTodayRecord((curr) => ({ ...curr, tomorrowFocusNote: note }))
             }
             onStartTimer={handleStartTimer}
-            onTogglePlayTimer={() =>
-              setTimerSession((prev) => ({ ...prev, isRunning: !prev.isRunning }))
-            }
-            onResetTimer={() =>
-              setTimerSession((prev) => ({
-                ...prev,
-                isRunning: false,
-                remainingSeconds: prev.totalSeconds,
-              }))
-            }
+            onTogglePlayTimer={handleTogglePlayTimer}
+            onResetTimer={handleResetTimer}
             onCompleteTimerSession={handleCompleteTimerSession}
             onOpenNewTaskModal={() => {
               setNewTaskInitialKind('onetime');
@@ -972,6 +1334,12 @@ export default function App() {
             onUpdateLayout={(dashboardLayout) =>
               handleUpdateSettings({ dashboardLayout })
             }
+            onApplyRoutineTemplate={handleApplyAiRoutine}
+            onQuickCreateTask={handleCreateOneTimeTask}
+            onClearCompletedTasks={handleClearCompletedTasks}
+            soundEnabled={soundEnabled}
+            onToggleSound={() => setSoundEnabled((s) => !s)}
+            onAdjustTimerMinutes={handleAdjustTimerMinutes}
           />
         )}
 
@@ -991,7 +1359,11 @@ export default function App() {
         )}
 
         {activeTab === 'historico' && (
-          <HistoryInsightsView state={state} todayStr={todayStr} />
+          <HistoryInsightsView
+            state={state}
+            todayStr={todayStr}
+            onToggleHabitForDate={handleToggleHabitForDate}
+          />
         )}
 
         {activeTab === 'rotina' && (
@@ -1007,6 +1379,7 @@ export default function App() {
               setIsWorkoutOpen(true);
             }}
             onResetAllData={handleResetAllData}
+            onApplyRoutineTemplate={handleApplyAiRoutine}
           />
         )}
       </main>
@@ -1052,6 +1425,90 @@ export default function App() {
         </button>
       </nav>
 
+      {/* Persistent Floating Mini-Timer Bar when away from Hoje */}
+      {activeTab !== 'hoje' &&
+        (timerSession.isRunning || timerSession.remainingSeconds < timerSession.totalSeconds) && (
+          <div className="fixed left-3 right-3 md:left-auto md:right-6 bottom-[4.75rem] md:bottom-6 z-40 md:w-80 bg-[#171A20]/95 backdrop-blur-xl border border-white/[0.15] rounded-2xl shadow-2xl p-3 flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setActiveTab('hoje')}
+              className="min-w-0 flex-1 text-left"
+              title="Voltar ao relógio de foco"
+            >
+              <div className="flex items-center gap-2 text-xs font-mono tabular-nums">
+                <span className={cn('font-semibold', timerSession.isRunning ? 'text-emerald-400' : 'text-zinc-300')}>
+                  {formatTabCountdown(timerSession.remainingSeconds)}
+                </span>
+                <span className="text-zinc-500">·</span>
+                <span className="text-zinc-400 font-sans text-[11px]">
+                  {timerSession.isRunning ? 'Em foco' : 'Pausado'}
+                </span>
+              </div>
+              <div className="text-xs font-medium text-white truncate mt-0.5">
+                {timerSession.title}
+              </div>
+            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={handleTogglePlayTimer}
+                aria-label={timerSession.isRunning ? 'Pausar timer' : 'Retomar timer'}
+                className="w-8 h-8 rounded-xl bg-white text-black hover:bg-zinc-200 transition-colors flex items-center justify-center"
+              >
+                {timerSession.isRunning ? (
+                  <Pause className="w-3.5 h-3.5" />
+                ) : (
+                  <Play className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={handleCompleteTimerSession}
+                aria-label="Concluir sessão de foco"
+                title="Concluir sessão"
+                className="w-8 h-8 rounded-xl bg-white/[0.08] border border-white/[0.1] text-zinc-200 hover:bg-white/[0.15] transition-colors flex items-center justify-center"
+              >
+                <Check className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
+      {/* Lightweight Toast / Undo Snackbar */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={cn(
+            'fixed left-1/2 -translate-x-1/2 z-50 flex items-center gap-3 px-4 py-2.5 rounded-xl bg-[#171A20]/95 backdrop-blur-xl border border-white/[0.15] shadow-2xl text-xs text-white max-w-[calc(100vw-2rem)]',
+            activeTab !== 'hoje' &&
+              (timerSession.isRunning || timerSession.remainingSeconds < timerSession.totalSeconds)
+              ? 'bottom-[9.5rem] md:bottom-24'
+              : 'bottom-20 md:bottom-6'
+          )}
+        >
+          <span className="truncate">{toast.message}</span>
+          {toast.undoLabel && toast.onUndo && (
+            <button
+              type="button"
+              onClick={toast.onUndo}
+              className="inline-flex items-center gap-1 font-semibold text-emerald-300 hover:text-emerald-200 whitespace-nowrap shrink-0"
+            >
+              <Undo2 className="w-3 h-3" />
+              <span>{toast.undoLabel}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Fechar aviso"
+            className="p-0.5 text-zinc-500 hover:text-white shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       <NewTaskModal
         isOpen={isNewTaskOpen}
         onClose={() => {
@@ -1074,6 +1531,7 @@ export default function App() {
         gymCycle={state.settings.gymCycle}
         gymCycleIndex={state.settings.gymCycleIndex}
         workoutPlans={state.settings.workoutPlans}
+        weightLogs={state.weightLogs || []}
         completedExerciseIds={todayRecord.completedExerciseIds}
         isGymCompletedToday={todayRecord.completedHabitIds.includes(gymHabitId)}
         onSelectCycleIndex={(idx) => handleUpdateSettings({ gymCycleIndex: idx })}
@@ -1084,6 +1542,9 @@ export default function App() {
         onStartWorkoutFocusTimer={(planName, mins) =>
           handleStartTimer(gymHabitId, 'habit', `Treino: ${planName}`, 'academia', mins)
         }
+        onAddWeightLog={handleAddWeightLog}
+        onUpdateWeightLog={handleUpdateWeightLog}
+        onDeleteWeightLog={handleDeleteWeightLog}
       />
 
       <AiRoutineAssistantModal

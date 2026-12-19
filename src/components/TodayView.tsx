@@ -28,6 +28,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 import {
+  AiGeneratedRoutine,
   AppState,
   AreaId,
   ClockPosition,
@@ -51,6 +52,7 @@ import {
 } from '@/src/data/defaultRoutine';
 import Heatmap from './Heatmap';
 import FocusTimerPanel, { ActiveTimerSession } from './FocusTimerPanel';
+import RoutineTemplatesSection from './RoutineTemplatesSection';
 
 interface TodayViewProps {
   state: AppState;
@@ -91,6 +93,16 @@ interface TodayViewProps {
   onOpenAiAssistant: () => void;
   onNavigateTab: (tab: 'hoje' | 'semana' | 'historico' | 'rotina') => void;
   onUpdateLayout: (layout: DashboardLayoutConfig) => void;
+  onApplyRoutineTemplate: (routine: AiGeneratedRoutine, strategy: 'replace' | 'merge') => void;
+  onQuickCreateTask: (payload: {
+    title: string;
+    areaId: AreaId;
+    dueLabel?: string;
+  }) => void;
+  onClearCompletedTasks: () => void;
+  soundEnabled: boolean;
+  onToggleSound: () => void;
+  onAdjustTimerMinutes: (deltaMinutes: number) => void;
 }
 
 const SECTION_META: Record<TodaySectionId, { label: string; description: string }> = {
@@ -166,10 +178,18 @@ export default function TodayView({
   onOpenAiAssistant,
   onNavigateTab,
   onUpdateLayout,
+  onApplyRoutineTemplate,
+  onQuickCreateTask,
+  onClearCompletedTasks,
+  soundEnabled,
+  onToggleSound,
+  onAdjustTimerMinutes,
 }: TodayViewProps) {
   const todayDate = new Date();
   const timerAsideRef = useRef<HTMLElement>(null);
   const [isLayoutPanelOpen, setIsLayoutPanelOpen] = useState(false);
+  const [quickTaskTitle, setQuickTaskTitle] = useState('');
+  const [quickTaskArea, setQuickTaskArea] = useState<AreaId>('rotina');
 
   const layout = useMemo(
     () => normalizeDashboardLayout(state.settings.dashboardLayout),
@@ -630,26 +650,34 @@ export default function TodayView({
 
             <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
               {orderedBlocks.length === 0 ? (
-                <div className="py-7 text-center space-y-3">
-                  <p className="text-sm text-zinc-400">
-                    Nenhum bloco de horário configurado para {modeInfo.label}.
-                  </p>
-                  <div className="flex flex-wrap items-center justify-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => setShowAddBlock(true)}
-                      className="text-xs font-medium text-white underline underline-offset-4 hover:text-zinc-300"
-                    >
-                      Adicionar bloco manual
-                    </button>
-                    <span className="text-zinc-600 text-xs" aria-hidden="true">·</span>
-                    <button
-                      type="button"
-                      onClick={onOpenAiAssistant}
-                      className="text-xs font-medium text-indigo-300 underline underline-offset-4 hover:text-indigo-200"
-                    >
-                      Gerar com Assistente IA
-                    </button>
+                <div className="py-6 space-y-5">
+                  <div className="text-center space-y-2.5">
+                    <p className="text-sm text-zinc-400">
+                      Nenhum bloco de horário configurado para {modeInfo.label}.
+                    </p>
+                    <div className="flex flex-wrap items-center justify-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setShowAddBlock(true)}
+                        className="text-xs font-medium text-white underline underline-offset-4 hover:text-zinc-300"
+                      >
+                        Adicionar bloco manual
+                      </button>
+                      <span className="text-zinc-600 text-xs" aria-hidden="true">·</span>
+                      <button
+                        type="button"
+                        onClick={onOpenAiAssistant}
+                        className="text-xs font-medium text-indigo-300 underline underline-offset-4 hover:text-indigo-200"
+                      >
+                        Gerar com Assistente IA
+                      </button>
+                    </div>
+                  </div>
+                  <div className="pt-4 border-t border-white/[0.06]">
+                    <RoutineTemplatesSection
+                      onApplyTemplate={onApplyRoutineTemplate}
+                      compact
+                    />
                   </div>
                 </div>
               ) : (
@@ -1124,39 +1152,92 @@ export default function TodayView({
     }
 
     if (sectionId === 'tasks') {
+      const completedTasksCount = state.oneTimeTasks.filter((t) => t.completed).length;
+      const sortedTasks = [...state.oneTimeTasks].sort((a, b) => {
+        if (a.completed === b.completed) return 0;
+        return a.completed ? 1 : -1;
+      });
+
+      const handleQuickTaskSubmit = (e: React.FormEvent) => {
+        e.preventDefault();
+        const title = quickTaskTitle.trim();
+        if (!title) return;
+        onQuickCreateTask({ title, areaId: quickTaskArea, dueLabel: 'Hoje' });
+        setQuickTaskTitle('');
+      };
+
       return (
           <section key="tasks" className="bg-[#121418] border border-white/[0.07] rounded-2xl p-4 sm:p-6">
-            <div className="flex items-center justify-between gap-3 sm:gap-4 mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-4 mb-4">
               <div>
                 <h2 className="text-base font-semibold text-white">Tarefas Pontuais</h2>
                 <p className="text-xs text-zinc-400 mt-0.5">
                   Demandas específicas fora dos blocos fixos
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={onOpenNewTaskModal}
-                className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Adicionar</span>
-              </button>
-            </div>
-
-            {state.oneTimeTasks.length === 0 ? (
-              <div className="py-6 text-center border-t border-white/[0.06]">
-                <p className="text-sm text-zinc-400">Nenhuma tarefa pontual pendente.</p>
+              <div className="flex items-center gap-2">
+                {completedTasksCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={onClearCompletedTasks}
+                    className="h-8 px-2.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] text-[11px] font-medium text-zinc-400 hover:text-white transition-colors whitespace-nowrap"
+                  >
+                    Limpar concluídas ({completedTasksCount})
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onOpenNewTaskModal}
-                  className="mt-3 text-xs font-medium text-white underline underline-offset-4 hover:text-zinc-300"
+                  className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-white transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
                 >
-                  Adicionar primeira tarefa
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Detalhada</span>
                 </button>
+              </div>
+            </div>
+
+            {/* Inline Quick-Add Bar */}
+            <form onSubmit={handleQuickTaskSubmit} className="flex flex-col sm:flex-row gap-2 mb-4">
+              <input
+                type="text"
+                value={quickTaskTitle}
+                onChange={(e) => setQuickTaskTitle(e.target.value)}
+                placeholder="Adicionar rápido... (pressione Enter)"
+                className="flex-1 h-9 px-3 bg-white/[0.04] border border-white/[0.08] rounded-xl text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/25"
+              />
+              <div className="flex gap-2">
+                <select
+                  value={quickTaskArea}
+                  onChange={(e) => setQuickTaskArea(e.target.value as AreaId)}
+                  aria-label="Área da tarefa rápida"
+                  className="flex-1 sm:flex-none h-9 px-2.5 bg-[#171A20] border border-white/[0.08] rounded-xl text-xs text-zinc-200 focus:outline-none focus:border-white/25"
+                >
+                  {Object.values(AREAS).map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  disabled={!quickTaskTitle.trim()}
+                  className="h-9 px-3.5 bg-white text-black rounded-xl text-xs font-semibold hover:bg-zinc-200 disabled:opacity-35 disabled:cursor-not-allowed transition-colors whitespace-nowrap"
+                >
+                  Adicionar
+                </button>
+              </div>
+            </form>
+
+            {sortedTasks.length === 0 ? (
+              <div className="py-5 text-center border-t border-white/[0.06]">
+                <p className="text-sm text-zinc-400">Nenhuma tarefa pontual pendente.</p>
+                <p className="text-xs text-zinc-500 mt-1">
+                  Use o campo acima para anotar uma tarefa rápida sem abrir menus.
+                </p>
               </div>
             ) : (
               <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
-                {state.oneTimeTasks.map((task) => {
+                {sortedTasks.map((task) => {
                   const area = AREAS[task.areaId];
                   return (
                     <div key={task.id} className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
@@ -1444,9 +1525,12 @@ export default function TodayView({
                 sessionsDoneToday={todayRecord.sessionsDone}
                 focusMinutesToday={todayRecord.focusMinutesLogged}
                 layoutVariant="horizontal"
+                soundEnabled={soundEnabled}
                 onTogglePlay={onTogglePlayTimer}
                 onReset={onResetTimer}
                 onCompleteSession={onCompleteTimerSession}
+                onAdjustMinutes={onAdjustTimerMinutes}
+                onToggleSound={onToggleSound}
                 onSelectPreset={(mins, title, areaId) =>
                   onStartTimer(`preset-${mins}`, 'preset', title, areaId, mins)
                 }
@@ -1465,9 +1549,12 @@ export default function TodayView({
                 sessionsDoneToday={todayRecord.sessionsDone}
                 focusMinutesToday={todayRecord.focusMinutesLogged}
                 layoutVariant="horizontal"
+                soundEnabled={soundEnabled}
                 onTogglePlay={onTogglePlayTimer}
                 onReset={onResetTimer}
                 onCompleteSession={onCompleteTimerSession}
+                onAdjustMinutes={onAdjustTimerMinutes}
+                onToggleSound={onToggleSound}
                 onSelectPreset={(mins, title, areaId) =>
                   onStartTimer(`preset-${mins}`, 'preset', title, areaId, mins)
                 }
@@ -1498,9 +1585,12 @@ export default function TodayView({
               sessionsDoneToday={todayRecord.sessionsDone}
               focusMinutesToday={todayRecord.focusMinutesLogged}
               layoutVariant="vertical"
+              soundEnabled={soundEnabled}
               onTogglePlay={onTogglePlayTimer}
               onReset={onResetTimer}
               onCompleteSession={onCompleteTimerSession}
+              onAdjustMinutes={onAdjustTimerMinutes}
+              onToggleSound={onToggleSound}
               onSelectPreset={(mins, title, areaId) =>
                 onStartTimer(`preset-${mins}`, 'preset', title, areaId, mins)
               }

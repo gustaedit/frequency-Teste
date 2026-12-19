@@ -65,6 +65,18 @@ export interface WorkoutPlan {
   exercises: WorkoutExercise[];
 }
 
+export interface WeightLogEntry {
+  id: string;
+  exerciseName: string;
+  exerciseKey: string;
+  weightKg: number;
+  reps?: string; // e.g., "4x10" or "8 reps"
+  date: string; // YYYY-MM-DD
+  timestamp: number;
+  workoutName?: string;
+  note?: string;
+}
+
 export interface DailyRecord {
   date: string; // YYYY-MM-DD
   completedHabitIds: string[];
@@ -166,4 +178,5 @@ export interface AppState {
   oneTimeTasks: OneTimeTask[];
   recordsByDate: Record<string, DailyRecord>;
   settings: RoutineSettings;
+  weightLogs?: WeightLogEntry[];
 }

@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { Play, Pause, RotateCcw, Check } from 'lucide-react';
+import { Play, Pause, RotateCcw, Check, Volume2, VolumeX } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
 import { AreaId } from '@/src/types';
 import { AREAS } from '@/src/data/defaultRoutine';
@@ -24,10 +24,13 @@ interface FocusTimerPanelProps {
   sessionsDoneToday: number;
   focusMinutesToday: number;
   layoutVariant?: 'vertical' | 'horizontal';
+  soundEnabled?: boolean;
   onTogglePlay: () => void;
   onReset: () => void;
   onCompleteSession: () => void;
   onSelectPreset: (minutes: number, title: string, areaId: AreaId) => void;
+  onAdjustMinutes?: (deltaMinutes: number) => void;
+  onToggleSound?: () => void;
 }
 
 const PRESETS: { label: string; minutes: number; title: string; areaId: AreaId }[] = [
@@ -43,10 +46,13 @@ export default function FocusTimerPanel({
   sessionsDoneToday,
   focusMinutesToday,
   layoutVariant = 'vertical',
+  soundEnabled = true,
   onTogglePlay,
   onReset,
   onCompleteSession,
   onSelectPreset,
+  onAdjustMinutes,
+  onToggleSound,
 }: FocusTimerPanelProps) {
   const radius = 104;
   const circumference = 2 * Math.PI * radius;
@@ -101,7 +107,24 @@ export default function FocusTimerPanel({
               <span className="text-xs font-medium text-zinc-400">
                 {session.isRunning ? 'Relógio · Em foco' : 'Relógio de Foco'}
               </span>
-              <span className={cn('text-xs font-medium', area.accentText)}>{area.name}</span>
+              <div className="flex items-center gap-2">
+                <span className={cn('text-xs font-medium', area.accentText)}>{area.name}</span>
+                {onToggleSound && (
+                  <button
+                    type="button"
+                    onClick={onToggleSound}
+                    aria-label={soundEnabled ? 'Silenciar alerta' : 'Ativar alerta sonoro'}
+                    title={soundEnabled ? 'Som ligado' : 'Som desligado'}
+                    className="p-1 rounded-md text-zinc-500 hover:text-white hover:bg-white/[0.06] transition-colors"
+                  >
+                    {soundEnabled ? (
+                      <Volume2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <VolumeX className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                )}
+              </div>
             </div>
 
             <h3 className="text-base font-semibold text-white truncate mb-4" title={session.title}>
@@ -200,8 +223,32 @@ export default function FocusTimerPanel({
         )}
       >
         {/* Presets */}
-        <div className={cn(!isHorizontal && 'mt-4')}>
-          <div className="text-xs text-zinc-400 mb-2">Atalhos de tempo</div>
+        <div className={cn(!isHorizontal && 'mt-4', 'space-y-2')}>
+          <div className="flex items-center justify-between gap-2 text-xs text-zinc-400">
+            <span>Atalhos de tempo</span>
+            {onAdjustMinutes && (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => onAdjustMinutes(-5)}
+                  title="Remover 5 minutos"
+                  aria-label="Remover 5 minutos"
+                  className="px-1.5 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] text-[10px] font-mono text-zinc-300 transition-colors"
+                >
+                  -5m
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onAdjustMinutes(5)}
+                  title="Adicionar 5 minutos"
+                  aria-label="Adicionar 5 minutos"
+                  className="px-1.5 py-0.5 rounded bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.06] text-[10px] font-mono text-zinc-300 transition-colors"
+                >
+                  +5m
+                </button>
+              </div>
+            )}
+          </div>
           <div className="grid grid-cols-5 gap-1 sm:gap-1.5 p-1 bg-white/[0.03] border border-white/[0.06] rounded-xl">
             {PRESETS.map((preset) => {
               const active =
@@ -235,6 +282,7 @@ export default function FocusTimerPanel({
             <button
               type="button"
               onClick={onTogglePlay}
+              title={session.isRunning ? 'Pausar (Espaço)' : 'Iniciar (Espaço)'}
               className="flex-1 h-11 px-4 bg-white text-black rounded-xl text-sm font-semibold hover:bg-zinc-200 transition-colors flex items-center justify-center gap-2 whitespace-nowrap"
             >
               {session.isRunning ? (
@@ -260,15 +308,32 @@ export default function FocusTimerPanel({
             </button>
 
             {isHorizontal && (
-              <button
-                type="button"
-                onClick={onReset}
-                aria-label="Reiniciar timer"
-                title="Reiniciar timer"
-                className="h-11 w-11 rounded-xl bg-white/[0.04] border border-white/[0.08] text-zinc-400 hover:text-white hover:bg-white/[0.08] transition-colors flex items-center justify-center shrink-0"
-              >
-                <RotateCcw className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {onToggleSound && (
+                  <button
+                    type="button"
+                    onClick={onToggleSound}
+                    aria-label={soundEnabled ? 'Silenciar alerta' : 'Ativar alerta sonoro'}
+                    title={soundEnabled ? 'Som ligado' : 'Som desligado'}
+                    className="h-11 w-11 rounded-xl bg-white/[0.04] border border-white/[0.08] text-zinc-400 hover:text-white hover:bg-white/[0.08] transition-colors flex items-center justify-center shrink-0"
+                  >
+                    {soundEnabled ? (
+                      <Volume2 className="w-4 h-4" />
+                    ) : (
+                      <VolumeX className="w-4 h-4" />
+                    )}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onReset}
+                  aria-label="Reiniciar timer"
+                  title="Reiniciar timer"
+                  className="h-11 w-11 rounded-xl bg-white/[0.04] border border-white/[0.08] text-zinc-400 hover:text-white hover:bg-white/[0.08] transition-colors flex items-center justify-center shrink-0"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                </button>
+              </div>
             )}
           </div>
 

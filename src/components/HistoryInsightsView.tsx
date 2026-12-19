@@ -21,9 +21,14 @@ import {
 interface HistoryInsightsViewProps {
   state: AppState;
   todayStr: string;
+  onToggleHabitForDate: (dateStr: string, habitId: string) => void;
 }
 
-export default function HistoryInsightsView({ state, todayStr }: HistoryInsightsViewProps) {
+export default function HistoryInsightsView({
+  state,
+  todayStr,
+  onToggleHabitForDate,
+}: HistoryInsightsViewProps) {
   const [selectedDate, setSelectedDate] = useState(todayStr);
 
   const streak = useMemo(
@@ -179,25 +184,47 @@ export default function HistoryInsightsView({ state, todayStr }: HistoryInsights
               </span>
             </div>
 
-            <div className="mt-4 space-y-2.5">
+            <div className="mt-4 space-y-1.5">
               {state.habits.length === 0 ? (
                 <p className="text-xs text-zinc-500">
                   Nenhum hábito diário cadastrado ainda.
                 </p>
               ) : (
-                state.habits.map((habit) => {
-                  const done = selectedRecord?.completedHabitIds.includes(habit.id) ?? false;
-                  return (
-                    <div key={habit.id} className="flex items-center justify-between gap-3 text-xs">
-                      <span className={cn('truncate', done ? 'text-zinc-200' : 'text-zinc-500')}>
-                        {habit.title}
-                      </span>
-                      <span className={cn('font-mono shrink-0', done ? 'text-emerald-400' : 'text-zinc-600')}>
-                        {done ? 'Feito' : '—'}
-                      </span>
-                    </div>
-                  );
-                })
+                <>
+                  <div className="text-[11px] text-zinc-500 mb-2">
+                    Toque em um hábito para marcar ou desmarcar neste dia
+                  </div>
+                  {state.habits.map((habit) => {
+                    const done = selectedRecord?.completedHabitIds.includes(habit.id) ?? false;
+                    return (
+                      <button
+                        key={habit.id}
+                        type="button"
+                        onClick={() => onToggleHabitForDate(selectedDate, habit.id)}
+                        className="w-full flex items-center justify-between gap-3 py-1.5 px-2 -mx-2 rounded-lg text-xs hover:bg-white/[0.04] transition-colors text-left"
+                      >
+                        <span className={cn('truncate', done ? 'text-zinc-100 font-medium' : 'text-zinc-400')}>
+                          {habit.title}
+                        </span>
+                        <span
+                          className={cn(
+                            'font-mono shrink-0 inline-flex items-center gap-1',
+                            done ? 'text-emerald-400' : 'text-zinc-600'
+                          )}
+                        >
+                          {done ? (
+                            <>
+                              <Check className="w-3 h-3" />
+                              <span>Feito</span>
+                            </>
+                          ) : (
+                            <span>Marcar</span>
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </>
               )}
             </div>
           </div>

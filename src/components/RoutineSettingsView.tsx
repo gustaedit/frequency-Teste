@@ -6,8 +6,9 @@
 import React, { useState } from 'react';
 import { Trash2, Plus, RotateCcw, Download, Pencil } from 'lucide-react';
 import { cn } from '@/src/lib/utils';
-import { AppState, AreaId, Habit, RoutineSettings } from '@/src/types';
+import { AiGeneratedRoutine, AppState, AreaId, Habit, RoutineSettings } from '@/src/types';
 import { AREAS } from '@/src/data/defaultRoutine';
+import RoutineTemplatesSection from './RoutineTemplatesSection';
 
 interface RoutineSettingsViewProps {
   state: AppState;
@@ -18,6 +19,7 @@ interface RoutineSettingsViewProps {
   onRenameGymSplit: (index: number, newName: string) => void;
   onOpenWorkoutSplit: (index: number) => void;
   onResetAllData: () => void;
+  onApplyRoutineTemplate: (routine: AiGeneratedRoutine, strategy: 'replace' | 'merge') => void;
 }
 
 export default function RoutineSettingsView({
@@ -29,6 +31,7 @@ export default function RoutineSettingsView({
   onRenameGymSplit,
   onOpenWorkoutSplit,
   onResetAllData,
+  onApplyRoutineTemplate,
 }: RoutineSettingsViewProps) {
   const [newHabitTitle, setNewHabitTitle] = useState('');
   const [newHabitArea, setNewHabitArea] = useState<AreaId>('rotina');
@@ -130,6 +133,11 @@ export default function RoutineSettingsView({
 
   return (
     <div className="space-y-8 max-w-4xl">
+      {/* Rotinas prontas (exemplos + extra) */}
+      <section className="bg-[#121418] border border-white/[0.07] rounded-2xl p-6 lg:p-8">
+        <RoutineTemplatesSection onApplyTemplate={onApplyRoutineTemplate} />
+      </section>
+
       {/* Ritmo Base */}
       <section className="bg-[#121418] border border-white/[0.07] rounded-2xl p-6 lg:p-8 space-y-6">
         <div>
